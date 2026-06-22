@@ -1,0 +1,8 @@
+flowchart LR
+    AI["AI_MANAGED"] -->|"escalate()"| ESC["ESCALATING"]
+    ESC -->|"doctor accept()"| DOC["DOCTOR_MANAGED"]
+    DOC -->|"close()"| CLOSED["CLOSED"]
+    ESC -.->|"no doctor available<br/>(doctorId = null)"| ESC
+
+    classDef terminal fill:#d5f5e3,stroke:#27ae60,color:#000;
+    class CLOSED terminal;

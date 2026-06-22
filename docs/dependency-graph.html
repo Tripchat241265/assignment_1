@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Doctor_Child — Module Dependency Graph</title>
+<script src="https://d3js.org/d3.v7.min.js"></script>
+<style>
+  :root {
+    --bg: #0f1419;
+    --panel: #1a212b;
+    --text: #e6edf3;
+    --muted: #8b98a5;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  #app { display: flex; height: 100vh; }
+  #graph { flex: 1; cursor: grab; }
+  #graph:active { cursor: grabbing; }
+  aside {
+    width: 300px; background: var(--panel); padding: 20px; overflow-y: auto;
+    border-left: 1px solid #2a333f;
+  }
+  h1 { font-size: 16px; margin: 0 0 4px; }
+  .sub { color: var(--muted); font-size: 12px; margin-bottom: 18px; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em;
+    color: var(--muted); margin: 18px 0 8px; }
+  .legend-item { display: flex; align-items: center; gap: 8px; font-size: 13px;
+    margin: 6px 0; cursor: pointer; opacity: .9; }
+  .legend-item:hover { opacity: 1; }
+  .swatch { width: 14px; height: 14px; border-radius: 4px; flex: none; }
+  .hint { font-size: 12px; color: var(--muted); line-height: 1.6; }
+  .hint kbd { background: #2a333f; border-radius: 4px; padding: 1px 6px; font-size: 11px; }
+  #info { font-size: 13px; line-height: 1.5; min-height: 90px; }
+  #info .name { font-weight: 600; font-size: 14px; }
+  #info .path { color: var(--muted); font-family: monospace; font-size: 11px; margin: 4px 0 8px; }
+  #info .meta { color: var(--muted); }
+  .node circle { stroke: #0f1419; stroke-width: 2px; cursor: pointer; transition: opacity .15s; }
+  .node text { fill: var(--text); font-size: 11px; pointer-events: none; transition: opacity .15s; }
+  .link { stroke-opacity: .35; transition: stroke-opacity .15s; }
+  .flow { stroke-dasharray: 4 6; animation: dash 1s linear infinite; }
+  @keyframes dash { to { stroke-dashoffset: -10; } }
+  button { background: #2a333f; color: var(--text); border: 1px solid #3a444f;
+    border-radius: 6px; padding: 6px 10px; font-size: 12px; cursor: pointer; }
+  button:hover { background: #34404d; }
+</style>
+</head>
+<body>
+<div id="app">
+  <svg id="graph"></svg>
+  <aside>
+    <h1>Module Dependency Graph</h1>
+    <div class="sub">Doctor_Child — <code>src/</code> internal imports</div>
+
+    <h2>Selected</h2>
+    <div id="info"><span class="meta">Hover or click a node.</span></div>
+
+    <h2>Layers</h2>
+    <div id="legend"></div>
+
+    <h2>Controls</h2>
+    <div class="hint">
+      <b>Drag</b> a node to reposition.<br/>
+      <b>Hover</b> to highlight its dependencies.<br/>
+      <b>Scroll</b> to zoom, drag canvas to pan.<br/>
+      Arrows point <i>from importer → imported</i>.<br/>
+      Animated edges = the hovered node's outgoing imports.
+    </div>
+    <p><button id="reset">Reset view</button></p>
+  </aside>
+</div>
+
+<script>
+// ── Graph data: actual import edges in src/ ───────────────────────────────────
+const layers = {
+  entry:      { color: "#f97316", label: "Entry (app)" },
+  route:      { color: "#38bdf8", label: "Routes" },
+  middleware: { color: "#a78bfa", label: "Middleware" },
+  service:    { color: "#34d399", label: "Services" },
+  config:     { color: "#fbbf24", label: "Config" },
+  types:      { color: "#94a3b8", label: "Types" },
+};
+
+const nodes = [
+  { id: "app",            layer: "entry",      path: "src/app.ts",                         desc: "Express bootstrap; mounts routers + error handler" },
+  { id: "routes/auth",        layer: "route",  path: "src/routes/auth.ts",                 desc: "POST /register, /login; GET /me" },
+  { id: "routes/metrics",     layer: "route",  path: "src/routes/metrics.ts",              desc: "Percentile calc + growth history" },
+  { id: "routes/aiGuidance",  layer: "route",  path: "src/routes/aiGuidance.ts",           desc: "AI guidance generation" },
+  { id: "routes/consultations", layer: "route", path: "src/routes/consultations.ts",       desc: "Escalate/accept/close + health records" },
+  { id: "middleware/auth",    layer: "middleware", path: "src/middleware/auth.ts",         desc: "JWT authentication" },
+  { id: "middleware/rbac",    layer: "middleware", path: "src/middleware/rbac.ts",         desc: "Roles, ownership, visibility guards" },
+  { id: "services/authService",        layer: "service", path: "src/services/authService.ts",        desc: "Register/login, JWT + bcrypt" },
+  { id: "services/aiGuidanceService",  layer: "service", path: "src/services/aiGuidanceService.ts",  desc: "generateAiGuidance + model stub" },
+  { id: "services/consultationService",layer: "service", path: "src/services/consultationService.ts",desc: "Consultation state machine" },
+  { id: "services/percentileService",  layer: "service", path: "src/services/percentileService.ts",  desc: "Percentile/z-score stub" },
+  { id: "config/prisma",      layer: "config", path: "src/config/prisma.ts",               desc: "Shared PrismaClient" },
+  { id: "types",              layer: "types",  path: "src/types/index.ts",                 desc: "Shared DTOs + Express augmentation" },
+];
+
+const links = [
+  ["app", "routes/auth"], ["app", "routes/metrics"], ["app", "routes/aiGuidance"], ["app", "routes/consultations"],
+  ["routes/auth", "middleware/auth"], ["routes/auth", "services/authService"], ["routes/auth", "config/prisma"],
+  ["routes/metrics", "middleware/auth"], ["routes/metrics", "middleware/rbac"], ["routes/metrics", "services/percentileService"], ["routes/metrics", "config/prisma"],
+  ["routes/aiGuidance", "middleware/auth"], ["routes/aiGuidance", "middleware/rbac"], ["routes/aiGuidance", "services/aiGuidanceService"], ["routes/aiGuidance", "config/prisma"],
+  ["routes/consultations", "middleware/auth"], ["routes/consultations", "middleware/rbac"], ["routes/consultations", "services/consultationService"], ["routes/consultations", "config/prisma"],
+  ["middleware/auth", "services/authService"],
+  ["middleware/rbac", "config/prisma"],
+  ["services/authService", "config/prisma"], ["services/authService", "types"],
+  ["services/aiGuidanceService", "services/percentileService"], ["services/aiGuidanceService", "types"],
+  ["services/consultationService", "config/prisma"], ["services/consultationService", "types"],
+  ["services/percentileService", "types"],
+].map(([source, target]) => ({ source, target }));
+
+// degree (how many modules import this one) → node size
+const inDeg = {};
+links.forEach(l => { inDeg[l.target] = (inDeg[l.target] || 0) + 1; });
+nodes.forEach(n => { n.r = 9 + (inDeg[n.id] || 0) * 2.5; });
+
+// ── SVG setup ─────────────────────────────────────────────────────────────────
+const svg = d3.select("#graph");
+let width = svg.node().clientWidth, height = svg.node().clientHeight;
+svg.attr("viewBox", [0, 0, width, height]);
+
+svg.append("defs").append("marker")
+  .attr("id", "arrow").attr("viewBox", "0 -5 10 10").attr("refX", 22)
+  .attr("refY", 0).attr("markerWidth", 6).attr("markerHeight", 6).attr("orient", "auto")
+  .append("path").attr("d", "M0,-5L10,0L0,5").attr("fill", "#5b6b7a");
+
+const root = svg.append("g");
+svg.call(d3.zoom().scaleExtent([0.3, 3]).on("zoom", e => root.attr("transform", e.transform)));
+
+const link = root.append("g").selectAll("line").data(links).join("line")
+  .attr("class", "link").attr("stroke", "#5b6b7a").attr("stroke-width", 1.5)
+  .attr("marker-end", "url(#arrow)");
+
+const node = root.append("g").selectAll("g").data(nodes).join("g").attr("class", "node")
+  .call(d3.drag().on("start", dragstart).on("drag", dragged).on("end", dragend));
+
+node.append("circle").attr("r", d => d.r).attr("fill", d => layers[d.layer].color);
+node.append("text").attr("x", d => d.r + 4).attr("dy", "0.35em").text(d => d.id);
+
+// ── Force simulation ──────────────────────────────────────────────────────────
+const sim = d3.forceSimulation(nodes)
+  .force("link", d3.forceLink(links).id(d => d.id).distance(90).strength(.5))
+  .force("charge", d3.forceManyBody().strength(-420))
+  .force("center", d3.forceCenter(width / 2, height / 2))
+  .force("collide", d3.forceCollide().radius(d => d.r + 14))
+  .on("tick", ticked);
+
+function ticked() {
+  link.attr("x1", d => d.source.x).attr("y1", d => d.source.y)
+      .attr("x2", d => d.target.x).attr("y2", d => d.target.y);
+  node.attr("transform", d => `translate(${d.x},${d.y})`);
+}
+
+// ── Interactivity: hover highlight + flow animation ──────────────────────────
+const neighbors = new Set();
+const linkKey = (s, t) => s + "→" + t;
+const linkSet = new Set(links.map(l => linkKey(l.source.id || l.source, l.target.id || l.target)));
+
+function connected(a, b) {
+  return a === b || linkSet.has(linkKey(a, b)) || linkSet.has(linkKey(b, a));
+}
+
+node.on("mouseover", (e, d) => highlight(d))
+    .on("mouseout", () => clearHighlight())
+    .on("click", (e, d) => { showInfo(d); e.stopPropagation(); });
+
+svg.on("click", () => clearHighlight());
+
+function highlight(d) {
+  showInfo(d);
+  node.style("opacity", n => connected(d.id, n.id) ? 1 : 0.12);
+  link.classed("flow", l => l.source.id === d.id)
+      .attr("stroke", l => (l.source.id === d.id || l.target.id === d.id) ? layers[d.layer].color : "#5b6b7a")
+      .style("stroke-opacity", l => (l.source.id === d.id || l.target.id === d.id) ? 0.95 : 0.06);
+}
+function clearHighlight() {
+  node.style("opacity", 1);
+  link.classed("flow", false).attr("stroke", "#5b6b7a").style("stroke-opacity", 0.35);
+}
+
+function showInfo(d) {
+  const imports = links.filter(l => l.source.id === d.id).map(l => l.target.id);
+  const importedBy = links.filter(l => l.target.id === d.id).map(l => l.source.id);
+  d3.select("#info").html(`
+    <div class="name">${d.id}</div>
+    <div class="path">${d.path}</div>
+    <div>${d.desc}</div>
+    <div class="meta" style="margin-top:8px">
+      <b>Imports (${imports.length}):</b> ${imports.join(", ") || "—"}<br/>
+      <b>Imported by (${importedBy.length}):</b> ${importedBy.join(", ") || "—"}
+    </div>`);
+}
+
+// ── Legend ────────────────────────────────────────────────────────────────────
+const legend = d3.select("#legend");
+Object.entries(layers).forEach(([key, v]) => {
+  const item = legend.append("div").attr("class", "legend-item");
+  item.append("div").attr("class", "swatch").style("background", v.color);
+  item.append("span").text(v.label);
+  item.on("mouseover", () => {
+    node.style("opacity", n => n.layer === key ? 1 : 0.12);
+  }).on("mouseout", () => node.style("opacity", 1));
+});
+
+// ── Drag + reset ──────────────────────────────────────────────────────────────
+function dragstart(e, d) { if (!e.active) sim.alphaTarget(.3).restart(); d.fx = d.x; d.fy = d.y; }
+function dragged(e, d)   { d.fx = e.x; d.fy = e.y; }
+function dragend(e, d)   { if (!e.active) sim.alphaTarget(0); d.fx = null; d.fy = null; }
+
+d3.select("#reset").on("click", () => {
+  svg.transition().duration(400).call(d3.zoom().transform, d3.zoomIdentity);
+  sim.alpha(.6).restart();
+});
+
+window.addEventListener("resize", () => {
+  width = svg.node().clientWidth; height = svg.node().clientHeight;
+  svg.attr("viewBox", [0, 0, width, height]);
+  sim.force("center", d3.forceCenter(width / 2, height / 2)).alpha(.4).restart();
+});
+</script>
+</body>
+</html>

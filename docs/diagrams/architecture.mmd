@@ -1,0 +1,57 @@
+flowchart TD
+    Client["Client App<br/>(Parent / Doctor / Admin)"]
+
+    subgraph App["Express Application — src/app.ts"]
+        direction TB
+
+        MW["Middleware<br/>auth.ts (JWT) · rbac.ts (roles + ownership)"]
+
+        subgraph Routes["Routes (HTTP + Zod validation)"]
+            direction LR
+            RM["metrics.ts<br/>/api/metrics"]
+            RA["aiGuidance.ts<br/>/api/ai-guidance"]
+            RC["consultations.ts<br/>/api/consultations"]
+        end
+
+        subgraph Services["Services (business logic)"]
+            direction LR
+            SP["percentileService.ts<br/>calculatePercentiles()"]
+            SA["aiGuidanceService.ts<br/>generateAiGuidance()"]
+            SC["consultationService.ts<br/>escalate / accept / close"]
+        end
+
+        Health["GET /health"]
+        ErrH["Global Error Handler"]
+    end
+
+    Prisma["Prisma Client<br/>src/config/prisma.ts"]
+    DB[("PostgreSQL")]
+    Model["Proprietary Pediatric Model<br/>(stub: runProprietaryModel)"]
+
+    Client -->|"HTTP + Bearer JWT"| MW
+    MW --> Routes
+
+    RM --> SP
+    RA --> SA
+    RC --> SC
+
+    SA --> SP
+    SA -.->|"integration hook"| Model
+
+    SP --> Prisma
+    SA --> Prisma
+    SC --> Prisma
+    RM --> Prisma
+    RA --> Prisma
+    RC --> Prisma
+
+    Prisma --> DB
+
+    Routes -.->|"errors"| ErrH
+    ErrH --> Client
+    Health --> Client
+
+    classDef ext fill:#fde2e2,stroke:#c0392b,color:#000;
+    classDef store fill:#e2f0fd,stroke:#2980b9,color:#000;
+    class Model,DB ext;
+    class Prisma store;
